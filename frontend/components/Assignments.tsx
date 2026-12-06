@@ -83,27 +83,32 @@ const COVER_TEXT = {
 };
 
 function defaultCover(a: Assignment): Cover {
-  const ct = COVER_TEXT[a.meta.lang];
+  return baseCover(a.meta.lang, a.title, a.meta.subject ?? "", a.cover_defaults);
+}
+
+/** Portada por defecto (como en el modelo de la escuela), con sus datos de la última portada que rellenó. */
+function baseCover(lang: Lang, title: string, subject: string, defaults?: Partial<Cover> | null): Cover {
+  const ct = COVER_TEXT[lang];
   const now = new Date();
-  const loc = a.meta.lang === "pt" ? "pt-PT" : "es-ES";
+  const loc = lang === "pt" ? "pt-PT" : "es-ES";
   // El curso empieza en septiembre: de septiembre a enero, 1.er semestre; de febrero a julio, 2.º.
   const second = now.getMonth() >= 1 && now.getMonth() <= 7;
   return {
     institution: "Escola Superior de Saúde Cruz Vermelha Portuguesa – Alto Tâmega",
     course: ct.course,
-    subject: a.meta.subject ?? "",
-    title: a.title,
+    subject,
+    title,
     subtitle: "",
     authors: "",
     number: "",
     teacher: "",
     year: ct.year,
-    semester: second ? "2.º semestre" : a.meta.lang === "pt" ? "1.º semestre" : "1.er semestre",
+    semester: second ? "2.º semestre" : lang === "pt" ? "1.º semestre" : "1.er semestre",
     place: "Chaves",
     // Como en el modelo de la escuela: "Chaves, outubro 2026" (mes en minúscula).
     date: `${now.toLocaleDateString(loc, { month: "long" })} ${now.getFullYear()}`,
     toc: true,
-    ...Object.fromEntries(Object.entries(a.cover_defaults ?? {}).filter(([, v]) => typeof v === "string" && v.trim())),
+    ...Object.fromEntries(Object.entries(defaults ?? {}).filter(([, v]) => typeof v === "string" && v.trim())),
   };
 }
 /** Quita emoticonos y espacios de sobra de un nombre de asignatura. */
@@ -209,6 +214,15 @@ const TEXT = {
     capa: "Portada",
     rosto: "Hoja de rosto (con el docente)",
     coverReset: "Volver a lo de por defecto",
+    onlyCover: "Solo la portada",
+    onlyCoverHint:
+      "¿Un trabajo que haces tú? Rellena la portada de la escuela y descárgala en Word para escribir debajo.",
+    onlyCoverIntro:
+      "Portada y hoja de rosto como en el modelo de la guía de la escuela, sin crear un trabajo. Rellénala, descárgala en Word y escribe tu trabajo a continuación.",
+    coverLang: "Idioma de la portada",
+    withRosto: "Incluir la hoja de rosto (segunda página, con el docente)",
+    downloadCover: "Descargar portada en Word",
+    myWorks: "Trabajos",
     editData: "Datos del trabajo",
     save: "Guardar",
     proposeOutline: "Proponer índice",
@@ -320,6 +334,15 @@ const TEXT = {
     capa: "Capa",
     rosto: "Folha de rosto (com o docente)",
     coverReset: "Voltar ao predefinido",
+    onlyCover: "Só a capa",
+    onlyCoverHint:
+      "Um trabalho que fazes tu? Preenche a capa da escola e descarrega-a em Word para escreveres a seguir.",
+    onlyCoverIntro:
+      "Capa e folha de rosto como no modelo do guia da escola, sem criar um trabalho. Preenche-a, descarrega-a em Word e escreve o teu trabalho a seguir.",
+    coverLang: "Idioma da capa",
+    withRosto: "Incluir a folha de rosto (segunda página, com o docente)",
+    downloadCover: "Descarregar capa em Word",
+    myWorks: "Trabalhos",
     editData: "Dados do trabalho",
     save: "Guardar",
     proposeOutline: "Propor índice",
@@ -509,6 +532,13 @@ export function AssignmentList() {
       {data?.ready && (
         <div className="grid gap-6 lg:grid-cols-2">
           <div className="space-y-3">
+            <Link href="/trabajos/portada" className="card hover:border-accent flex items-center gap-3 p-4">
+              <FileDoc size={28} weight="duotone" className="text-accent shrink-0" aria-hidden="true" />
+              <span>
+                <span className="block font-semibold">{tx.onlyCover}</span>
+                <span className="text-muted block text-sm">{tx.onlyCoverHint}</span>
+              </span>
+            </Link>
             {data.items.length === 0 ? (
               <p className="card text-muted p-4">{tx.empty}</p>
             ) : (
@@ -544,6 +574,128 @@ export function AssignmentList() {
           </form>
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * Solo la portada, sin crear un trabajo (para los trabajos que hace ella entera): la rellena, la ve y la descarga en
+ * Word con la capa, la folha de rosto y una hoja en blanco para escribir. Se queda guardada en este dispositivo.
+ */
+export function CoverOnly() {
+  const webLang = useLang() as Lang;
+  const tx = TEXT[webLang];
+  const [subjects, setSubjects] = useState<Subject[]>([]);
+  const [lang, setLang] = useState<Lang>("pt");
+  const [cover, setCover] = useState<Cover>(() => baseCover("pt", "", ""));
+  const [rosto, setRosto] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    api
+      .get<Subject[]>("/subjects")
+      .then(setSubjects)
+      .catch(() => undefined);
+    let saved: { cover?: Cover; lang?: Lang; rosto?: boolean } | null = null;
+    try {
+      saved = JSON.parse(localStorage.getItem("cover-only") ?? "null");
+    } catch {
+      /* sin almacenamiento */
+    }
+    if (saved?.cover) {
+      // Lo que rellenó la última vez en este dispositivo.
+      /* eslint-disable react-hooks/set-state-in-effect -- se lee del almacenamiento una vez al abrir */
+      setCover(saved.cover);
+      if (saved.lang) setLang(saved.lang);
+      if (typeof saved.rosto === "boolean") setRosto(saved.rosto);
+      /* eslint-enable react-hooks/set-state-in-effect */
+      return;
+    }
+    // Si no, sus datos (nombre, número…) de la última portada de un trabajo.
+    api
+      .get<{ items: Assignment[] }>("/assignments")
+      .then(({ items }) => {
+        const last = items.map((x) => x.meta.cover).find((c) => c?.authors?.trim());
+        if (last)
+          setCover((c) => ({
+            ...c,
+            authors: last.authors,
+            number: last.number,
+            institution: last.institution || c.institution,
+            course: last.course || c.course,
+            place: last.place || c.place,
+          }));
+      })
+      .catch(() => undefined);
+  }, []);
+
+  const update = (c: Cover, l = lang, r = rosto) => {
+    setCover(c);
+    try {
+      localStorage.setItem("cover-only", JSON.stringify({ cover: c, lang: l, rosto: r }));
+    } catch {
+      /* sin almacenamiento */
+    }
+  };
+  // Al cambiar el idioma, los textos fijos (carrera, curso, semestre, fecha) pasan a ese idioma; lo suyo se queda.
+  const changeLang = (l: Lang) => {
+    const d = baseCover(l, cover.title, cover.subject);
+    const was = baseCover(lang, cover.title, cover.subject);
+    const keep = (k: "course" | "year" | "semester" | "date") => (cover[k] === was[k] ? d[k] : cover[k]);
+    setLang(l);
+    update({ ...cover, course: keep("course"), year: keep("year"), semester: keep("semester"), date: keep("date") }, l);
+  };
+
+  async function download() {
+    setBusy(true);
+    setError("");
+    try {
+      await exportCover({ ...cover, subject: cover.subject && ptSubject(cover.subject, subjects) }, lang, rosto);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div>
+      <Link href="/trabajos" className="text-accent mb-4 inline-flex items-center gap-1 font-semibold">
+        <ArrowLeft size={18} aria-hidden="true" /> {tx.myWorks}
+      </Link>
+      <PageHeader icon={FileDoc} title={tx.onlyCover} subtitle={tx.onlyCoverHint} />
+      <CoverForm
+        cover={cover}
+        onChange={(c) => update(c)}
+        lang={lang}
+        subjects={subjects}
+        tx={tx}
+        intro={tx.onlyCoverIntro}
+      >
+        <label className="block">
+          <span className="text-sm font-semibold">{tx.coverLang}</span>
+          <select className="input mt-1" value={lang} onChange={(e) => changeLang(e.target.value as Lang)}>
+            <option value="pt">Português</option>
+            <option value="es">Español</option>
+          </select>
+        </label>
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={rosto}
+            onChange={(e) => {
+              setRosto(e.target.checked);
+              update(cover, lang, e.target.checked);
+            }}
+          />
+          {tx.withRosto}
+        </label>
+        {error && <ErrorBox message={error} />}
+        <button className="btn-primary" disabled={busy || !cover.title.trim()} onClick={download}>
+          <FileDoc size={18} aria-hidden="true" /> {tx.downloadCover}
+        </button>
+      </CoverForm>
     </div>
   );
 }
@@ -1037,10 +1189,26 @@ function OutlineStart({ id, tx, onReady }: { id: string; tx: Tx; onReady: (s: Se
             <Plus size={16} aria-hidden="true" /> {tx.addSection}
           </button>
           <div className="flex flex-wrap gap-2">
-            <button className="btn-primary" onClick={() => onReady(proposal.filter((x) => x.title.trim()), true)}>
+            <button
+              className="btn-primary"
+              onClick={() =>
+                onReady(
+                  proposal.filter((x) => x.title.trim()),
+                  true,
+                )
+              }
+            >
               <Sparkle size={18} aria-hidden="true" /> {tx.useAndAuto}
             </button>
-            <button className="btn-secondary" onClick={() => onReady(proposal.filter((x) => x.title.trim()), false)}>
+            <button
+              className="btn-secondary"
+              onClick={() =>
+                onReady(
+                  proposal.filter((x) => x.title.trim()),
+                  false,
+                )
+              }
+            >
               <CheckCircle size={18} aria-hidden="true" /> {tx.useOutline}
             </button>
           </div>
@@ -1253,15 +1421,8 @@ function CoverEditor({
   const [raw, setCover] = useState<Cover>(() => coverOf(a, subjects));
   // Las asignaturas pueden llegar después de abrir la pestaña: el nombre se pasa al portugués al mostrarlo.
   const cover = { ...raw, subject: raw.subject && ptSubject(raw.subject, subjects) };
-  // Sus asignaturas en portugués (y la que ya tuviera escrita, por si no es ninguna de ellas).
-  const subjectOptions = [...new Set([...subjects.map((s) => ptName(s)!), cover.subject].filter(Boolean))];
   const [state, setState] = useState<"idle" | "saving" | "saved">("idle");
   const [error, setError] = useState("");
-  const ct = COVER_TEXT[a.meta.lang];
-  const set = (k: keyof Cover, v: string | boolean) => {
-    setCover((c) => ({ ...c, [k]: v }));
-    setState("idle");
-  };
   async function save(next = cover) {
     setState("saving");
     setError("");
@@ -1273,6 +1434,65 @@ function CoverEditor({
       setState("idle");
     }
   }
+  return (
+    <CoverForm
+      cover={cover}
+      onChange={(c) => {
+        setCover(c);
+        setState("idle");
+      }}
+      lang={a.meta.lang}
+      subjects={subjects}
+      tx={tx}
+      intro={tx.coverIntro}
+    >
+      {error && <ErrorBox message={error} />}
+      <div className="flex flex-wrap items-center gap-2">
+        <button className="btn-primary" disabled={state === "saving"} onClick={() => save()}>
+          {tx.save}
+        </button>
+        <button
+          className="btn-ghost"
+          onClick={() => {
+            const d = defaultCover(a);
+            setCover({ ...d, authors: cover.authors, number: cover.number, teacher: cover.teacher });
+            setState("idle");
+          }}
+        >
+          {tx.coverReset}
+        </button>
+        {state === "saved" && (
+          <span className="text-success inline-flex items-center gap-1 text-sm font-medium">
+            <CheckCircle size={18} weight="fill" aria-hidden="true" /> {tx.coverSaved}
+          </span>
+        )}
+      </div>
+    </CoverForm>
+  );
+}
+
+/** Los campos de la portada y su vista previa (en un trabajo o suelta). `children`: los botones de debajo. */
+function CoverForm({
+  cover,
+  onChange,
+  lang,
+  subjects,
+  tx,
+  intro,
+  children,
+}: {
+  cover: Cover;
+  onChange: (c: Cover) => void;
+  lang: Lang;
+  subjects: Subject[];
+  tx: Tx;
+  intro: string;
+  children: React.ReactNode;
+}) {
+  // Sus asignaturas en portugués (y la que ya tuviera escrita, por si no es ninguna de ellas).
+  const subjectOptions = [...new Set([...subjects.map((s) => ptName(s)!), cover.subject].filter(Boolean))];
+  const ct = COVER_TEXT[lang];
+  const set = (k: keyof Cover, v: string | boolean) => onChange({ ...cover, [k]: v });
   const field = (k: Exclude<keyof Cover, "toc" | "institution">, multiline = false) => (
     <label key={k} className="block">
       <span className="text-sm font-semibold">{tx.coverFields[k]}</span>
@@ -1319,7 +1539,7 @@ function CoverEditor({
   return (
     <div className="grid gap-5 lg:grid-cols-2">
       <div className="card space-y-3 p-4">
-        <p className="text-muted text-sm">{tx.coverIntro}</p>
+        <p className="text-muted text-sm">{intro}</p>
         {field("authors", true)}
         <div className="grid grid-cols-2 gap-3">
           {field("number")}
@@ -1347,27 +1567,7 @@ function CoverEditor({
           {field("place")}
           {field("date")}
         </div>
-        {error && <ErrorBox message={error} />}
-        <div className="flex flex-wrap items-center gap-2">
-          <button className="btn-primary" disabled={state === "saving"} onClick={() => save()}>
-            {tx.save}
-          </button>
-          <button
-            className="btn-ghost"
-            onClick={() => {
-              const d = defaultCover(a);
-              setCover({ ...d, authors: cover.authors, number: cover.number, teacher: cover.teacher });
-              setState("idle");
-            }}
-          >
-            {tx.coverReset}
-          </button>
-          {state === "saved" && (
-            <span className="text-success inline-flex items-center gap-1 text-sm font-medium">
-              <CheckCircle size={18} weight="fill" aria-hidden="true" /> {tx.coverSaved}
-            </span>
-          )}
-        </div>
+        {children}
       </div>
 
       <div>
@@ -1576,83 +1776,34 @@ const wordSafe = (text: string) =>
     .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "")
     .replace(/[\n\r]+/g, " ");
 
-async function exportWord(a: Assignment, subjects: Subject[]) {
-  const {
-    Document,
-    Packer,
-    Paragraph,
-    TextRun,
-    AlignmentType,
-    Footer,
-    PageNumber,
-    HeadingLevel,
-    ImageRun,
-    NumberFormat,
-    SectionType,
-    TabStopType,
-    LeaderType,
-    PageBreak,
-  } = await import("docx");
-  const cover = coverOf(a, subjects);
-  const ct = COVER_TEXT[a.meta.lang];
-  const titles = displayTitles(a.sections);
-  const bib = wordBibliography(a);
-  // Listas de siglas y símbolos (las hace la IA a partir del texto; si falla, el Word sale igual sin ellas).
-  // Como mucho 12 segundos: si la descarga tarda más, el iPad/iPhone ya no la deja bajar.
-  type Lists = { siglas: { sigla: string; significado: string }[]; simbolos: { simbolo: string; significado: string }[] };
-  const none: Lists = { siglas: [], simbolos: [] };
-  const lists = await Promise.race([
-    api.post<Lists>(`/assignments/${a.id}/lists`).catch(() => none),
-    new Promise<Lists>((r) => setTimeout(() => r(none), 12_000)),
-  ]);
-  const logo = await fetch("/esscvp-logo.png")
-    .then((r) => (r.ok ? r.arrayBuffer() : null))
-    .catch(() => null);
-
-  // ---- Formato de la guía: A4, márgenes 2,54 cm, Calibri 11, justificado, interlineado 1,5 ----
-  const FONT = "Calibri";
-  const TEXT_WIDTH = 11906 - 2 * 1440; // ancho útil en twips (para el tabulador del índice)
+/** Las hojas de portada del Word (capa y folha de rosto), con la disposición del modelo de la escuela. */
+function coverPages(
+  docx: typeof import("docx"),
+  cover: Cover,
+  ct: (typeof COVER_TEXT)["es"],
+  logo: ArrayBuffer | null,
+) {
+  const { Paragraph, TextRun, AlignmentType, ImageRun } = docx;
   type P = InstanceType<typeof Paragraph>;
-  const run = (text: string, o: { size?: number; bold?: boolean; italics?: boolean; caps?: boolean } = {}) =>
+  const run = (text: string, o: { size?: number; bold?: boolean; caps?: boolean } = {}) =>
     new TextRun({
       text: wordSafe(text),
-      font: FONT,
+      font: "Calibri",
       size: o.size ?? 22,
       bold: o.bold,
-      italics: o.italics,
       allCaps: o.caps,
       color: "000000",
     });
   const line = (
     text: string,
-    o: {
-      size?: number;
-      bold?: boolean;
-      italics?: boolean;
-      caps?: boolean;
-      before?: number;
-      after?: number;
-      align?: "center" | "right";
-      breakBefore?: boolean;
-    } = {},
+    o: { size?: number; bold?: boolean; caps?: boolean; before?: number; align?: "center" | "right" } = {},
   ) =>
     new Paragraph({
       alignment: o.align === "right" ? AlignmentType.RIGHT : AlignmentType.CENTER,
-      pageBreakBefore: o.breakBefore,
-      spacing: { before: o.before ?? 0, after: o.after ?? 60 },
+      spacing: { before: o.before ?? 0, after: 60 },
       children: [run(text, o)],
     });
-  // Salto de página como carácter (no como propiedad del párrafo): la vista previa del iPad/iPhone solo respeta este.
-  const pageTitle = (text: string, breakBefore: boolean) =>
-    new Paragraph({
-      heading: HeadingLevel.HEADING_1,
-      alignment: AlignmentType.CENTER,
-      spacing: { after: 360 },
-      children: [...(breakBefore ? [new PageBreak()] : []), run(text, { size: 24, bold: true })],
-    });
-
-  // ---- Capa y folha de rosto (modelo de la escuela) ----
-  const coverPage = (rosto: boolean, breakBefore: boolean): P[] => {
+  return (rosto: boolean, breakBefore: boolean): P[] => {
     const out: P[] = [];
     out.push(
       new Paragraph({
@@ -1679,6 +1830,118 @@ async function exportWord(a: Assignment, subjects: Subject[]) {
     }
     return out;
   };
+}
+
+/** Descarga un Word en el navegador con su nombre. */
+function downloadBlob(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  // El enlace tiene que estar en la página para que el navegador respete el nombre del archivo.
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+/** Solo la portada (y la folha de rosto) en Word, para un trabajo que hace ella: escribe a continuación. */
+async function exportCover(cover: Cover, lang: Lang, rosto: boolean) {
+  const docx = await import("docx");
+  const { Document, Packer, Paragraph, Footer, SectionType } = docx;
+  const logo = await fetch("/esscvp-logo.png")
+    .then((r) => (r.ok ? r.arrayBuffer() : null))
+    .catch(() => null);
+  const pages = coverPages(docx, cover, COVER_TEXT[lang], logo);
+  const margin = { top: 1440, bottom: 1440, left: 1440, right: 1440 };
+  const size = { width: 11906, height: 16838 };
+  const emptyFooter = () => new Footer({ children: [new Paragraph({ children: [] })] });
+  const doc = new Document({
+    styles: { default: { document: { run: { font: "Calibri", size: 22 } } } },
+    sections: [
+      { properties: { page: { size, margin } }, footers: { default: emptyFooter() }, children: pages(false, false) },
+      ...(rosto
+        ? [
+            {
+              properties: { type: SectionType.NEXT_PAGE, page: { size, margin } },
+              footers: { default: emptyFooter() },
+              children: pages(true, false),
+            },
+          ]
+        : []),
+      // Una hoja en blanco al final para empezar a escribir el trabajo.
+      {
+        properties: { type: SectionType.NEXT_PAGE, page: { size, margin } },
+        footers: { default: emptyFooter() },
+        children: [new Paragraph({ children: [] })],
+      },
+    ],
+  });
+  const name = `${lang === "pt" ? "Capa" : "Portada"} - ${cover.title.replace(/[^\p{L}\p{N} _-]/gu, "").slice(0, 50) || "trabalho"}.docx`;
+  downloadBlob(await Packer.toBlob(doc), name);
+}
+
+async function exportWord(a: Assignment, subjects: Subject[]) {
+  const docx = await import("docx");
+  const {
+    Document,
+    Packer,
+    Paragraph,
+    TextRun,
+    AlignmentType,
+    Footer,
+    PageNumber,
+    HeadingLevel,
+    NumberFormat,
+    SectionType,
+    TabStopType,
+    LeaderType,
+    PageBreak,
+  } = docx;
+  const cover = coverOf(a, subjects);
+  const ct = COVER_TEXT[a.meta.lang];
+  const titles = displayTitles(a.sections);
+  const bib = wordBibliography(a);
+  // Listas de siglas y símbolos (las hace la IA a partir del texto; si falla, el Word sale igual sin ellas).
+  // Como mucho 12 segundos: si la descarga tarda más, el iPad/iPhone ya no la deja bajar.
+  type Lists = {
+    siglas: { sigla: string; significado: string }[];
+    simbolos: { simbolo: string; significado: string }[];
+  };
+  const none: Lists = { siglas: [], simbolos: [] };
+  const lists = await Promise.race([
+    api.post<Lists>(`/assignments/${a.id}/lists`).catch(() => none),
+    new Promise<Lists>((r) => setTimeout(() => r(none), 12_000)),
+  ]);
+  const logo = await fetch("/esscvp-logo.png")
+    .then((r) => (r.ok ? r.arrayBuffer() : null))
+    .catch(() => null);
+
+  // ---- Formato de la guía: A4, márgenes 2,54 cm, Calibri 11, justificado, interlineado 1,5 ----
+  const FONT = "Calibri";
+  const TEXT_WIDTH = 11906 - 2 * 1440; // ancho útil en twips (para el tabulador del índice)
+  type P = InstanceType<typeof Paragraph>;
+  const run = (text: string, o: { size?: number; bold?: boolean; italics?: boolean; caps?: boolean } = {}) =>
+    new TextRun({
+      text: wordSafe(text),
+      font: FONT,
+      size: o.size ?? 22,
+      bold: o.bold,
+      italics: o.italics,
+      allCaps: o.caps,
+      color: "000000",
+    });
+  // Salto de página como carácter (no como propiedad del párrafo): la vista previa del iPad/iPhone solo respeta este.
+  const pageTitle = (text: string, breakBefore: boolean) =>
+    new Paragraph({
+      heading: HeadingLevel.HEADING_1,
+      alignment: AlignmentType.CENTER,
+      spacing: { after: 360 },
+      children: [...(breakBefore ? [new PageBreak()] : []), run(text, { size: 24, bold: true })],
+    });
+
+  // ---- Capa y folha de rosto (modelo de la escuela) ----
+  const coverPage = coverPages(docx, cover, ct, logo);
 
   // ---- Cuerpo del trabajo (y estimación de la página de cada título para el índice) ----
   // Calibri 11 a 1,5 en A4 con márgenes de 2,54 cm: ~95 caracteres por línea y ~38 líneas por página
@@ -1820,14 +2083,5 @@ async function exportWord(a: Assignment, subjects: Subject[]) {
       },
     ],
   });
-  const blob = await Packer.toBlob(doc);
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `${a.title.replace(/[^\p{L}\p{N} _-]/gu, "").slice(0, 60) || "trabajo"}.docx`;
-  // El enlace tiene que estar en la página para que el navegador respete el nombre del archivo.
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  downloadBlob(await Packer.toBlob(doc), `${a.title.replace(/[^\p{L}\p{N} _-]/gu, "").slice(0, 60) || "trabajo"}.docx`);
 }
