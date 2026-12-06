@@ -617,15 +617,21 @@ export function CoverOnly() {
       .get<{ items: Assignment[] }>("/assignments")
       .then(({ items }) => {
         const last = items.map((x) => x.meta.cover).find((c) => c?.authors?.trim());
-        if (last)
-          setCover((c) => ({
-            ...c,
-            authors: last.authors,
-            number: last.number,
-            institution: last.institution || c.institution,
-            course: last.course || c.course,
-            place: last.place || c.place,
-          }));
+        if (!last) return;
+        // Solo ella (la primera de la lista): si el último trabajo era en grupo, sus compañeras no se copian.
+        const first = last.authors
+          .split("\n")
+          .find((l) => l.trim())!
+          .trim();
+        const withNumber = first.match(/^(.*?),\s*n\.?\s*º\s*(\d+)\s*$/i);
+        setCover((c) => ({
+          ...c,
+          authors: withNumber ? withNumber[1].trim() : first,
+          number: withNumber ? withNumber[2] : last.number,
+          institution: last.institution || c.institution,
+          course: last.course || c.course,
+          place: last.place || c.place,
+        }));
       })
       .catch(() => undefined);
   }, []);
