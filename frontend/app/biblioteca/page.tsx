@@ -1,6 +1,15 @@
 "use client";
 
-import { BookOpenText, Books, Broom, GraduationCap, MagnifyingGlass, Student, Trash } from "@phosphor-icons/react";
+import {
+  BookOpenText,
+  Books,
+  Broom,
+  CloudArrowUp,
+  GraduationCap,
+  MagnifyingGlass,
+  Student,
+  Trash,
+} from "@phosphor-icons/react";
 import { GradientIcon } from "@/components/GradientIcon";
 import { subjectLook } from "@/components/subjectLook";
 import Link from "next/link";
@@ -300,6 +309,20 @@ export default function LibraryPage() {
           <p className="text-muted mt-0.5 text-sm">{t.tools.radiopaedia.subtitle}</p>
         </div>
         <span className="btn-secondary shrink-0">{t.tools.radiopaedia.open}</span>
+      </Link>
+
+      {/* Mi nube: pasar archivos entre el iPad, el móvil y el ordenador */}
+      <Link href="/nube" className="card card-hover mb-8 flex items-center gap-4 p-4 sm:p-5">
+        <GradientIcon icon={CloudArrowUp} tone="blue" size={48} />
+        <div className="min-w-0 flex-1">
+          <h2 className="font-bold">{lang === "pt" ? "A minha nuvem" : "Mi nube"}</h2>
+          <p className="text-muted mt-0.5 text-sm">
+            {lang === "pt"
+              ? "Passa ficheiros do iPad para o computador (Word, PDF, fotos…)."
+              : "Pasa archivos del iPad al ordenador (Word, PDF, fotos…)."}
+          </p>
+        </div>
+        <span className="btn-secondary shrink-0">Abrir</span>
       </Link>
 
       <section className="mb-8">

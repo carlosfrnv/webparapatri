@@ -63,6 +63,7 @@ const messages = {
     pt: "A IA já está a trabalhar neste trabalho: espera que termine.",
   },
   documentNotFound: { es: "Documento no encontrado.", pt: "Documento não encontrado." },
+  fileNotFound: { es: "Archivo no encontrado.", pt: "Ficheiro não encontrado." },
   questionNotFound: { es: "Pregunta no encontrada.", pt: "Pergunta não encontrada." },
   saveFailed: {
     es: "No se ha podido guardar el archivo. Inténtalo de nuevo.",
